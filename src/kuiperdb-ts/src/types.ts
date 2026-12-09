@@ -7,6 +7,14 @@ export interface IndexConfig {
   hnsw_ef_search: number;
 }
 
+export interface IndexStatus {
+  space: string;
+  database_generation: number;
+  loaded_generation: number | null;
+  indexed_vectors: number;
+  stale: boolean;
+}
+
 export interface VectorSpace {
   name: string;
   dimensions: number;
@@ -64,6 +72,25 @@ export interface RelationInput {
   target_id: string;
   kind: string;
   metadata?: Metadata;
+}
+
+export interface WriteBatch {
+  records?: RecordInput[];
+  relations?: RelationInput[];
+  delete_records?: string[];
+}
+
+export interface RecordQuery {
+  filter?: MetadataFilter;
+  text?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RelationQuery {
+  record_filter?: MetadataFilter;
+  kinds?: string[];
+  limit?: number;
 }
 
 export interface KuiperDbClientConfig {
