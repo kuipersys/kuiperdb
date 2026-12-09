@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added `RecordQuery` (`Database::query_records`) and `RelationQuery`
+  (`Database::query_relations`) for metadata-filtered and substring record
+  lookups and endpoint-scoped relation queries without requiring a vector.
+- Added `Graph::traverse_undirected` for bidirectional k-hop traversal.
+- Exposed `/revision`, `/batch`, `/records/query`, `/relations/query`, and
+  `/search/exact` across `kuiperdb-server` and `kuiperdb-rs` so embedded and
+  HTTP callers share identical primitives.
 - Added `WriteBatch` and `Database::commit_batch` for atomic record upserts,
   relation inserts, and cascading record deletions.
 - Added persistent revision tokens and conditional commits for optimistic

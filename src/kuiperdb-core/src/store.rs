@@ -98,19 +98,7 @@ CREATE TRIGGER IF NOT EXISTS vectors_revision_delete AFTER DELETE ON vectors BEG
 END;
 "#;
 
-/// Record upserts, relation inserts, then record deletions in one transaction.
-///
-/// Record inputs have the same replacement and vector-retention semantics as
-/// [`Database::put_records`]. Relations can refer to records created in this batch.
-/// Deletions run last and cascade to vectors, metadata, and incident relations;
-/// deleting a missing record is a no-op. Supply explicit IDs when referring to
-/// new records or relations, since [`Database::commit_batch`] returns only a bool.
-#[derive(Default)]
-pub struct WriteBatch {
-    pub records: Vec<RecordInput>,
-    pub relations: Vec<RelationInput>,
-    pub delete_records: Vec<String>,
-}
+pub use crate::models::WriteBatch;
 
 /// A cloneable handle to one embedded KuiperDB database.
 ///
@@ -419,9 +407,47 @@ impl Database {
     }
 
     pub async fn list_records(&self, limit: usize, offset: usize) -> Result<Vec<Record>> {
-        sqlx::query("SELECT id, payload, metadata, created_at, updated_at FROM records ORDER BY id LIMIT ? OFFSET ?")
-            .bind(limit as i64)
-            .bind(offset as i64)
+        self.query_records(RecordQuery {
+            filter: MetadataFilter::default(),
+            text: None,
+            limit,
+            offset,
+        })
+        .await
+    }
+
+    /// Queries records by exact metadata equality and optional case-insensitive substring match
+    /// over record ID and JSON payload, including records with zero vectors.
+    pub async fn query_records(&self, query: RecordQuery) -> Result<Vec<Record>> {
+        if query.limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut statement = QueryBuilder::<Sqlite>::new(
+            "SELECT r.id, r.payload, r.metadata, r.created_at, r.updated_at FROM records r WHERE 1 = 1",
+        );
+        push_metadata_filter(&mut statement, "r.id", &query.filter)?;
+        // shortcut: SQLite LOWER/LIKE covers ASCII/code terms up to ~50k records; upgrade to FTS5 if tokenized Unicode ranking is needed.
+        if let Some(needle) = query
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let pattern = format!("%{}%", escape_like(&needle.to_lowercase()));
+            statement
+                .push(" AND (LOWER(r.id) LIKE ")
+                .push_bind(pattern.clone())
+                .push(" ESCAPE '\\' OR LOWER(COALESCE(r.payload, '')) LIKE ")
+                .push_bind(pattern)
+                .push(" ESCAPE '\\')");
+        }
+        statement
+            .push(" ORDER BY r.id LIMIT ")
+            .push_bind(query.limit as i64)
+            .push(" OFFSET ")
+            .push_bind(query.offset as i64);
+        statement
+            .build()
             .fetch_all(&self.pool)
             .await?
             .into_iter()
@@ -505,24 +531,7 @@ impl Database {
              FROM vectors v JOIN records r ON r.id = v.record_id WHERE v.space = ",
         );
         statement.push_bind(&space.name);
-        if !query.filter.is_empty() {
-            statement.push(" AND v.record_id IN (SELECT record_id FROM record_metadata WHERE ");
-            for (position, (key, value)) in query.filter.equals.iter().enumerate() {
-                if position != 0 {
-                    statement.push(" OR ");
-                }
-                statement
-                    .push("(key = ")
-                    .push_bind(key)
-                    .push(" AND value_json = ")
-                    .push_bind(serde_json::to_string(value)?)
-                    .push(")");
-            }
-            statement
-                .push(" GROUP BY record_id HAVING COUNT(*) = ")
-                .push_bind(query.filter.equals.len() as i64)
-                .push(")");
-        }
+        push_metadata_filter(&mut statement, "v.record_id", &query.filter)?;
         let rows = statement.build().fetch_all(&self.pool).await?;
         let mut results = Vec::new();
         for row in rows {
@@ -628,7 +637,34 @@ impl Database {
     }
 
     pub async fn all_relations(&self) -> Result<Vec<Relation>> {
-        sqlx::query("SELECT id, source_id, target_id, kind, metadata, created_at FROM relations ORDER BY created_at, id")
+        self.query_relations(RelationQuery::default()).await
+    }
+
+    /// Queries relations whose source and target records both satisfy `record_filter`,
+    /// optionally restricted to specific relation `kinds`.
+    pub async fn query_relations(&self, query: RelationQuery) -> Result<Vec<Relation>> {
+        if query.limit == Some(0) {
+            return Ok(Vec::new());
+        }
+        let mut statement = QueryBuilder::<Sqlite>::new(
+            "SELECT id, source_id, target_id, kind, metadata, created_at FROM relations WHERE 1 = 1",
+        );
+        push_metadata_filter(&mut statement, "source_id", &query.record_filter)?;
+        push_metadata_filter(&mut statement, "target_id", &query.record_filter)?;
+        if !query.kinds.is_empty() {
+            statement.push(" AND kind IN (");
+            let mut separated = statement.separated(", ");
+            for kind in &query.kinds {
+                separated.push_bind(kind);
+            }
+            separated.push_unseparated(")");
+        }
+        statement.push(" ORDER BY created_at, id");
+        if let Some(limit) = query.limit {
+            statement.push(" LIMIT ").push_bind(limit as i64);
+        }
+        statement
+            .build()
             .fetch_all(&self.pool)
             .await?
             .into_iter()
@@ -699,6 +735,47 @@ impl Database {
             .map(|space| (space.name.clone(), space))
             .collect())
     }
+}
+
+fn push_metadata_filter(
+    statement: &mut QueryBuilder<Sqlite>,
+    id_column: &str,
+    filter: &MetadataFilter,
+) -> Result<()> {
+    if filter.is_empty() {
+        return Ok(());
+    }
+    statement
+        .push(" AND ")
+        .push(id_column)
+        .push(" IN (SELECT record_id FROM record_metadata WHERE ");
+    for (position, (key, value)) in filter.equals.iter().enumerate() {
+        if position != 0 {
+            statement.push(" OR ");
+        }
+        statement
+            .push("(key = ")
+            .push_bind(key.clone())
+            .push(" AND value_json = ")
+            .push_bind(serde_json::to_string(value)?)
+            .push(")");
+    }
+    statement
+        .push(" GROUP BY record_id HAVING COUNT(*) = ")
+        .push_bind(filter.equals.len() as i64)
+        .push(")");
+    Ok(())
+}
+
+fn escape_like(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 fn validate_space(space: &VectorSpace) -> Result<()> {
@@ -856,6 +933,137 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].record.id, "a");
         assert!(results[0].distance.abs() < 1e-6);
+    }
+
+    #[tokio::test]
+    async fn query_records_and_scoped_relations_work_without_vectors() {
+        let (_directory, database) = database().await;
+        database
+            .put_records(vec![
+                RecordInput {
+                    id: Some("term:p1:run_mode".into()),
+                    payload: Some(
+                        json!({"name": "run_mode", "synonyms": ["artifact_mode", "100% ready"]}),
+                    ),
+                    metadata: HashMap::from([
+                        ("project_id".into(), json!("p1")),
+                        ("kind".into(), json!("term")),
+                    ]),
+                    vectors: vec![],
+                },
+                RecordInput {
+                    id: Some("term:p1:runXmode".into()),
+                    payload: Some(json!({"name": "runXmode"})),
+                    metadata: HashMap::from([
+                        ("project_id".into(), json!("p1")),
+                        ("kind".into(), json!("term")),
+                    ]),
+                    vectors: vec![],
+                },
+                RecordInput {
+                    id: Some("spec:p1:v2".into()),
+                    payload: Some(json!({"title": "Design Spec v2"})),
+                    metadata: HashMap::from([
+                        ("project_id".into(), json!("p1")),
+                        ("kind".into(), json!("spec")),
+                    ]),
+                    vectors: vec![],
+                },
+                RecordInput {
+                    id: Some("term:p2:run_mode".into()),
+                    payload: Some(json!({"name": "run_mode"})),
+                    metadata: HashMap::from([
+                        ("project_id".into(), json!("p2")),
+                        ("kind".into(), json!("term")),
+                    ]),
+                    vectors: vec![],
+                },
+            ])
+            .await
+            .unwrap();
+
+        let p1_filter = MetadataFilter {
+            equals: HashMap::from([("project_id".into(), json!("p1"))]),
+        };
+
+        // Escaped '_' and '%' must match literals rather than SQL LIKE wildcards.
+        let literal_underscore = database
+            .query_records(RecordQuery {
+                filter: p1_filter.clone(),
+                text: Some("RUN_MODE".into()),
+                limit: 10,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(literal_underscore.len(), 1);
+        assert_eq!(literal_underscore[0].id, "term:p1:run_mode");
+
+        let literal_percent = database
+            .query_records(RecordQuery {
+                filter: p1_filter.clone(),
+                text: Some("100%".into()),
+                limit: 10,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(literal_percent.len(), 1);
+        assert_eq!(literal_percent[0].id, "term:p1:run_mode");
+
+        let paged = database
+            .query_records(RecordQuery {
+                filter: p1_filter.clone(),
+                text: None,
+                limit: 1,
+                offset: 1,
+            })
+            .await
+            .unwrap();
+        assert_eq!(paged.len(), 1);
+        assert_eq!(paged[0].id, "term:p1:runXmode");
+
+        database
+            .create_relation(RelationInput {
+                id: Some("rel-p1-internal".into()),
+                source_id: "spec:p1:v2".into(),
+                target_id: "term:p1:run_mode".into(),
+                kind: "defines".into(),
+                metadata: Default::default(),
+            })
+            .await
+            .unwrap();
+        database
+            .create_relation(RelationInput {
+                id: Some("rel-p1-other-kind".into()),
+                source_id: "spec:p1:v2".into(),
+                target_id: "term:p1:runXmode".into(),
+                kind: "mentions".into(),
+                metadata: Default::default(),
+            })
+            .await
+            .unwrap();
+        database
+            .create_relation(RelationInput {
+                id: Some("rel-cross-project".into()),
+                source_id: "spec:p1:v2".into(),
+                target_id: "term:p2:run_mode".into(),
+                kind: "defines".into(),
+                metadata: Default::default(),
+            })
+            .await
+            .unwrap();
+
+        let scoped_relations = database
+            .query_relations(RelationQuery {
+                record_filter: p1_filter,
+                kinds: vec!["defines".into()],
+                limit: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(scoped_relations.len(), 1);
+        assert_eq!(scoped_relations[0].id, "rel-p1-internal");
     }
 
     #[tokio::test]

@@ -161,6 +161,62 @@ pub struct RelationInput {
     pub metadata: Metadata,
 }
 
+/// Record upserts, relation inserts, then record deletions in one transaction.
+///
+/// Record inputs have the same replacement and vector-retention semantics as
+/// [`crate::Database::put_records`]. Relations can refer to records created in this batch.
+/// Deletions run last and cascade to vectors, metadata, and incident relations;
+/// deleting a missing record is a no-op. Supply explicit IDs when referring to
+/// new records or relations, since [`crate::Database::commit_batch`] returns only a bool.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WriteBatch {
+    #[serde(default)]
+    pub records: Vec<RecordInput>,
+    #[serde(default)]
+    pub relations: Vec<RelationInput>,
+    #[serde(default)]
+    pub delete_records: Vec<String>,
+}
+
+/// Vector-free record lookup combining exact metadata filters and optional case-insensitive substring matching.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordQuery {
+    #[serde(default)]
+    pub filter: MetadataFilter,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default = "default_record_limit")]
+    pub limit: usize,
+    #[serde(default)]
+    pub offset: usize,
+}
+
+impl Default for RecordQuery {
+    fn default() -> Self {
+        Self {
+            filter: MetadataFilter::default(),
+            text: None,
+            limit: default_record_limit(),
+            offset: 0,
+        }
+    }
+}
+
+fn default_record_limit() -> usize {
+    100
+}
+
+/// Scoped relation lookup constrained by endpoint record metadata and optional edge kinds.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RelationQuery {
+    #[serde(default)]
+    pub record_filter: MetadataFilter,
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexStatus {
     pub space: String,

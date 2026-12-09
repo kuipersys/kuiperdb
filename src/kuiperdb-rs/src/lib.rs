@@ -6,8 +6,10 @@ mod client;
 
 pub use client::Client;
 pub use kuiperdb_core::{
-    DistanceMetric, IndexConfig, Metadata, MetadataFilter, NamedVector, Normalization, Record,
-    RecordInput, Relation, RelationInput, SearchResult, VectorQuery, VectorSpace,
+    DistanceMetric, Graph, GraphStatistics, IndexConfig, IndexStatus, Metadata, MetadataFilter,
+    NamedVector, Normalization, Record, RecordInput, RecordQuery, Relation, RelationInput,
+    RelationQuery, SearchResult, ShortestPath, TraversalResult, VectorQuery, VectorSpace,
+    WriteBatch,
 };
 
 #[derive(Debug, thiserror::Error)]

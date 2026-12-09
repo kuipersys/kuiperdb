@@ -63,6 +63,28 @@ impl Graph {
         max_depth: usize,
         kinds: Option<&[String]>,
     ) -> TraversalResult {
+        self.traverse_inner(start_id, relations, max_depth, kinds, false)
+    }
+
+    /// Traverses both outgoing and incoming relations up to `max_depth` hops.
+    pub fn traverse_undirected(
+        &self,
+        start_id: &str,
+        relations: &[Relation],
+        max_depth: usize,
+        kinds: Option<&[String]>,
+    ) -> TraversalResult {
+        self.traverse_inner(start_id, relations, max_depth, kinds, true)
+    }
+
+    fn traverse_inner(
+        &self,
+        start_id: &str,
+        relations: &[Relation],
+        max_depth: usize,
+        kinds: Option<&[String]>,
+        undirected: bool,
+    ) -> TraversalResult {
         let allowed =
             |relation: &&Relation| kinds.is_none_or(|kinds| kinds.contains(&relation.kind));
         let filtered: Vec<Relation> = relations.iter().filter(allowed).cloned().collect();
@@ -72,13 +94,19 @@ impl Graph {
             if depth == max_depth {
                 continue;
             }
-            for relation in filtered
-                .iter()
-                .filter(|relation| relation.source_id == current)
-            {
-                if !depth_by_record.contains_key(&relation.target_id) {
-                    depth_by_record.insert(relation.target_id.clone(), depth + 1);
-                    queue.push_back((relation.target_id.clone(), depth + 1));
+            for relation in &filtered {
+                let neighbor = if relation.source_id == current {
+                    Some(&relation.target_id)
+                } else if undirected && relation.target_id == current {
+                    Some(&relation.source_id)
+                } else {
+                    None
+                };
+                if let Some(next) = neighbor {
+                    if !depth_by_record.contains_key(next) {
+                        depth_by_record.insert(next.clone(), depth + 1);
+                        queue.push_back((next.clone(), depth + 1));
+                    }
                 }
             }
         }
@@ -189,5 +217,9 @@ mod tests {
         let path = graph.shortest_path("a", "c", &relations).unwrap();
         assert_eq!(path.record_ids, ["a", "b", "c"]);
         assert_eq!(graph.statistics(&relations).relation_count, 2);
+
+        let reverse = graph.traverse_undirected("c", &relations, 2, None);
+        assert_eq!(reverse.depth_by_record.get("a"), Some(&2));
+        assert_eq!(reverse.relations.len(), 2);
     }
 }
