@@ -1717,6 +1717,7 @@ name = "kuiperdb-rs"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "kuiperdb-core",
  "reqwest",
  "serde",
@@ -1733,6 +1734,7 @@ dependencies = [
  "actix-cors",
  "actix-web",
  "anyhow",
+ "chrono",
  "kuiperdb-core",
  "rolling-file",
  "serde",

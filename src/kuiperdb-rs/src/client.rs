@@ -1,10 +1,13 @@
 use crate::{ClientError, Result};
+use chrono::{DateTime, Utc};
 use kuiperdb_core::{
-    IndexConfig, IndexStatus, Record, RecordInput, RecordQuery, Relation, RelationInput,
-    RelationQuery, SearchResult, VectorQuery, VectorSpace, WriteBatch,
+    HistoryEvent, HistoryQuery, HybridQuery, HybridSearchResult, IndexConfig, IndexStatus, Record,
+    RecordInput, RecordQuery, Relation, RelationInput, RelationQuery, SearchResult, TextQuery,
+    TextSearchResult, VectorQuery, VectorSpace, VersionedRecord, VersionedRelation,
+    VersionedWriteBatch, WriteBatch,
 };
 use reqwest::{Client as HttpClient, Response};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 #[derive(Serialize)]
 struct ConditionalBatchRef<'a> {
@@ -12,6 +15,33 @@ struct ConditionalBatchRef<'a> {
     expected_revision: Option<i64>,
     #[serde(flatten)]
     batch: &'a WriteBatch,
+}
+
+#[derive(Serialize)]
+struct ConditionalVersionedBatchRef<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_revision: Option<i64>,
+    #[serde(flatten)]
+    versioned: &'a VersionedWriteBatch,
+}
+
+#[derive(Serialize)]
+struct AsOfRef<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_kind: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scope: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recorded_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effective_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+struct StateResponse {
+    state: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -137,6 +167,121 @@ impl Client {
         }
         check(response).await?;
         Ok(true)
+    }
+
+    /// Commits a batch with caller provenance and appends history events.
+    /// Returns `false` when `expected_revision` is stale.
+    pub async fn commit_versioned_batch(
+        &self,
+        expected_revision: Option<i64>,
+        versioned: &VersionedWriteBatch,
+    ) -> Result<bool> {
+        let response = self
+            .client
+            .post(format!("{}/batch/versioned", self.base_url))
+            .json(&ConditionalVersionedBatchRef {
+                expected_revision,
+                versioned,
+            })
+            .send()
+            .await?;
+        if response.status().as_u16() == 409 {
+            return Ok(false);
+        }
+        check(response).await?;
+        Ok(true)
+    }
+
+    pub async fn text_search(&self, query: &TextQuery) -> Result<Vec<TextSearchResult>> {
+        self.post("search/text", query).await
+    }
+
+    pub async fn hybrid_search(&self, query: &HybridQuery) -> Result<Vec<HybridSearchResult>> {
+        self.post("search/hybrid", query).await
+    }
+
+    pub async fn history(&self, query: &HistoryQuery) -> Result<Vec<HistoryEvent>> {
+        self.post("history", query).await
+    }
+
+    /// The target snapshot recorded by `recorded_at` or effective at
+    /// `effective_at` (at most one). `None` means absent or deleted then.
+    pub async fn target_state_at(
+        &self,
+        target_kind: &str,
+        target_id: &str,
+        scope: Option<&str>,
+        recorded_at: Option<DateTime<Utc>>,
+        effective_at: Option<DateTime<Utc>>,
+    ) -> Result<Option<serde_json::Value>> {
+        let response: StateResponse = self
+            .post(
+                "history/state",
+                &AsOfRef {
+                    target_kind: Some(target_kind),
+                    target_id: Some(target_id),
+                    scope,
+                    recorded_at,
+                    effective_at,
+                },
+            )
+            .await?;
+        Ok(response.state)
+    }
+
+    pub async fn records_as_of(
+        &self,
+        scope: Option<&str>,
+        recorded_at: Option<DateTime<Utc>>,
+        effective_at: Option<DateTime<Utc>>,
+    ) -> Result<Vec<VersionedRecord>> {
+        self.post(
+            "records/as-of",
+            &AsOfRef {
+                target_kind: None,
+                target_id: None,
+                scope,
+                recorded_at,
+                effective_at,
+            },
+        )
+        .await
+    }
+
+    pub async fn relations_as_of(
+        &self,
+        scope: Option<&str>,
+        recorded_at: Option<DateTime<Utc>>,
+        effective_at: Option<DateTime<Utc>>,
+    ) -> Result<Vec<VersionedRelation>> {
+        self.post(
+            "relations/as-of",
+            &AsOfRef {
+                target_kind: None,
+                target_id: None,
+                scope,
+                recorded_at,
+                effective_at,
+            },
+        )
+        .await
+    }
+
+    async fn post<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        Ok(check(
+            self.client
+                .post(format!("{}/{path}", self.base_url))
+                .json(body)
+                .send()
+                .await?,
+        )
+        .await?
+        .json()
+        .await?)
     }
 
     pub async fn put_record(&self, input: &RecordInput) -> Result<Record> {
