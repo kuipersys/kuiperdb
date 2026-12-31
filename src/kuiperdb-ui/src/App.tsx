@@ -2,11 +2,12 @@ import '@mantine/core/styles.css';
 import '@mantine/notifications/styles.css';
 import {
   Alert, AppShell, Badge, Button, Container, Grid, Group, NumberInput, Paper,
-  Select, Stack, Table, Text, TextInput, Textarea, Title,
+  Select, Stack, Table, Tabs, Text, TextInput, Textarea, Title,
 } from '@mantine/core';
 import { useEffect, useState } from 'react';
 import { useKuiperDb } from '@kuiperdb/react';
 import type { KuiperRecord, SearchResult, VectorSpace } from '@kuiperdb/client';
+import Explorer from './Explorer';
 
 function message(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -98,6 +99,13 @@ export default function App() {
       </AppShell.Header>
       <AppShell.Main>
         <Container size="xl">
+          <Tabs defaultValue="explore" keepMounted={false}>
+          <Tabs.List mb="md">
+            <Tabs.Tab value="explore">Explore</Tabs.Tab>
+            <Tabs.Tab value="vectors">Vectors</Tabs.Tab>
+          </Tabs.List>
+          <Tabs.Panel value="explore"><Explorer /></Tabs.Panel>
+          <Tabs.Panel value="vectors">
           <Stack gap="md">
             {error && <Alert color="red" title="Request failed">{error}</Alert>}
             <Grid>
@@ -142,6 +150,8 @@ export default function App() {
               </Table>
             </Paper>
           </Stack>
+          </Tabs.Panel>
+          </Tabs>
         </Container>
       </AppShell.Main>
     </AppShell>
