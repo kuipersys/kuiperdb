@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Added optional caller-prepared record `text` with an FTS5 index, plus
+  `Database::text_search` (BM25) and `Database::hybrid_search` (weighted
+  reciprocal rank fusion of text and vector ranks). Query text is never parsed
+  as FTS5 syntax.
+- Added append-only, versioned history for records and relations. Every write
+  path appends an atomic per-target event with before/after snapshots, target
+  versions, scope, caller provenance, and recorded/effective times; vectors
+  are represented by SHA-256 digests. Added `commit_versioned_batch`,
+  `history`, `target_state_at`, `records_as_of`, and `relations_as_of`. See
+  [history](docs/history.md).
+- `WriteBatch` now supports relation upserts/deletions and vector deletions.
+- Opening an existing database adds the new tables and seeds one baseline
+  history event per existing record and relation with `system/unknown`
+  provenance.
+- Exposed `/search/text`, `/search/hybrid`, `/batch/versioned`, `/history`,
+  `/history/state`, `/records/as-of`, and `/relations/as-of` across
+  `kuiperdb-server`, `kuiperdb-rs`, and `kuiperdb-ts`.
+- The explorer UI gained an Explore tab: full-text/substring search with
+  metadata filters, record detail, navigable relations, and version history.
 - Added `RecordQuery` (`Database::query_records`) and `RelationQuery`
   (`Database::query_relations`) for metadata-filtered and substring record
   lookups and endpoint-scoped relation queries without requiring a vector.
