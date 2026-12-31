@@ -63,7 +63,14 @@ The server uses `KUIPERDB_PATH` (default `./data/kuiper.db`) and `KUIPERDB_BIND`
 cargo run --release -p kuiperdb-server
 ```
 
-Its primitive search endpoint is `POST /search` and accepts a named space plus a vector. It never embeds query text.
+Its primitive search endpoint is `POST /search` and accepts a named space plus a vector. It never embeds query text. `POST /search/text` ranks caller-prepared record text with BM25, and `POST /search/hybrid` fuses a text query with a caller-supplied vector. See the [HTTP API](src/kuiperdb-server/docs/README.md).
+
+To browse an existing database, run the server against it and start the explorer:
+
+```bash
+KUIPERDB_PATH=/path/to/existing.db KUIPERDB_BIND=127.0.0.1:17001 cargo run --release -p kuiperdb-server
+cd src/kuiperdb-ui && npm ci && npm run dev
+```
 
 ## Correctness and benchmarks
 
@@ -74,4 +81,4 @@ cargo bench -p kuiperdb-core
 
 The tests exercise vector compatibility, exact and filtered retrieval, record updates and deletion, index rebuilds, reopen behavior, WAL readers/writers, cross-handle stale-index detection, and atomic batch failure. Benchmarks separate ANN query, exact query, index construction, and database-open time.
 
-See [architecture](docs/architecture.md), [SQLite concurrency](docs/concurrency.md), and [index lifecycle](docs/index-lifecycle.md) for the behavioral contracts.
+See [architecture](docs/architecture.md), [SQLite concurrency](docs/concurrency.md), [index lifecycle](docs/index-lifecycle.md), and [history](docs/history.md) for the behavioral contracts.

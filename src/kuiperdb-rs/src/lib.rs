@@ -6,9 +6,11 @@ mod client;
 
 pub use client::Client;
 pub use kuiperdb_core::{
-    DistanceMetric, Graph, GraphStatistics, IndexConfig, IndexStatus, Metadata, MetadataFilter,
+    DistanceMetric, Graph, GraphStatistics, HistoryEvent, HistoryOperation, HistoryQuery,
+    HybridQuery, HybridSearchResult, IndexConfig, IndexStatus, Metadata, MetadataFilter,
     NamedVector, Normalization, Record, RecordInput, RecordQuery, Relation, RelationInput,
-    RelationQuery, SearchResult, ShortestPath, TraversalResult, VectorQuery, VectorSpace,
+    RelationQuery, SearchResult, ShortestPath, TextQuery, TextSearchResult, TraversalResult,
+    VectorQuery, VectorRef, VectorSpace, VersionedRecord, VersionedRelation, VersionedWriteBatch,
     WriteBatch,
 };
 

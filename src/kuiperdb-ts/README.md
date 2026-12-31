@@ -15,4 +15,8 @@ await db.putRecord({
   vectors: [{ space: 'semantic', values: [1, 0, 0] }],
 });
 const nearest = await db.search({ space: 'semantic', vector: [1, 0, 0], limit: 10 });
+
+// Full-text search over caller-prepared `text`, and a record's change history.
+const hits = await db.textSearch({ query: 'application content', limit: 10 });
+const events = await db.history({ target_kind: 'record', target_id: 'record-1' });
 ```

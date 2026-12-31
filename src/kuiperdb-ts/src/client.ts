@@ -1,7 +1,9 @@
 import axios, { type AxiosInstance } from 'axios';
 import type {
-  IndexConfig, IndexStatus, KuiperDbClientConfig, KuiperRecord, RecordInput, RecordQuery,
-  Relation, RelationInput, RelationQuery, SearchResult, VectorQuery, VectorSpace, WriteBatch,
+  AsOf, HistoryEvent, HistoryQuery, HybridQuery, HybridSearchResult, IndexConfig, IndexStatus,
+  KuiperDbClientConfig, KuiperRecord, RecordInput, RecordQuery, Relation, RelationInput,
+  RelationQuery, SearchResult, TextQuery, TextSearchResult, VectorQuery, VectorSpace,
+  VersionedRecord, VersionedRelation, VersionedWriteBatch, WriteBatch,
 } from './types.js';
 
 export class KuiperDbClient {
@@ -54,6 +56,45 @@ export class KuiperDbClient {
       if (axios.isAxiosError(error) && error.response?.status === 409) return false;
       throw error;
     }
+  }
+
+  async commitVersionedBatch(batch: VersionedWriteBatch, expectedRevision?: number): Promise<boolean> {
+    try {
+      await this.api.post('/batch/versioned', {
+        ...(expectedRevision !== undefined ? { expected_revision: expectedRevision } : {}),
+        ...batch,
+      });
+      return true;
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 409) return false;
+      throw error;
+    }
+  }
+
+  async textSearch(query: TextQuery): Promise<TextSearchResult[]> {
+    return (await this.api.post<TextSearchResult[]>('/search/text', query)).data;
+  }
+
+  async hybridSearch(query: HybridQuery): Promise<HybridSearchResult[]> {
+    return (await this.api.post<HybridSearchResult[]>('/search/hybrid', query)).data;
+  }
+
+  async history(query: HistoryQuery = {}): Promise<HistoryEvent[]> {
+    return (await this.api.post<HistoryEvent[]>('/history', query)).data;
+  }
+
+  /** The target's snapshot at a point in time, or null if absent or deleted then. */
+  async targetStateAt(targetKind: string, targetId: string, asOf: AsOf = {}): Promise<unknown | null> {
+    const body = { target_kind: targetKind, target_id: targetId, ...asOf };
+    return (await this.api.post<{ state: unknown | null }>('/history/state', body)).data.state;
+  }
+
+  async recordsAsOf(asOf: AsOf = {}): Promise<VersionedRecord[]> {
+    return (await this.api.post<VersionedRecord[]>('/records/as-of', asOf)).data;
+  }
+
+  async relationsAsOf(asOf: AsOf = {}): Promise<VersionedRelation[]> {
+    return (await this.api.post<VersionedRelation[]>('/relations/as-of', asOf)).data;
   }
 
   async putRecord(input: RecordInput): Promise<KuiperRecord> {

@@ -7,6 +7,12 @@
 
 export { KuiperDbClient, createClient } from './client.js';
 export type {
+  AsOf,
+  HistoryEvent,
+  HistoryOperation,
+  HistoryQuery,
+  HybridQuery,
+  HybridSearchResult,
   IndexConfig,
   IndexStatus,
   KuiperDbClientConfig,
@@ -20,7 +26,13 @@ export type {
   RelationInput,
   RelationQuery,
   SearchResult,
+  TextQuery,
+  TextSearchResult,
   VectorQuery,
+  VectorRef,
   VectorSpace,
+  VersionedRecord,
+  VersionedRelation,
+  VersionedWriteBatch,
   WriteBatch,
 } from './types.js';

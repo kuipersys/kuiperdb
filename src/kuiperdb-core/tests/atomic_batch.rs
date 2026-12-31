@@ -9,6 +9,7 @@ fn record(id: &str) -> RecordInput {
         id: Some(id.into()),
         payload: None,
         metadata: Default::default(),
+        text: None,
         vectors: vec![],
     }
 }
@@ -120,6 +121,7 @@ async fn relation_failure_rolls_back_records_and_revision() -> Result<()> {
             },
         ],
         delete_records: vec!["existing".into()],
+        ..Default::default()
     };
     assert!(db.commit_batch(Some(before), batch).await.is_err());
     assert_eq!(db.revision().await?, before);
@@ -160,6 +162,7 @@ async fn mixed_batch_commits_and_deletions_cascade_with_fresh_indexes() -> Resul
                 records: vec![vector_record("new")],
                 relations: vec![relation("new", "retained"), relation("new", "old")],
                 delete_records: vec!["old".into(), "missing".into()],
+                ..Default::default()
             },
         )
         .await?
